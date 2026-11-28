@@ -73,12 +73,18 @@ pub struct Scene {
     pub surfaces: Vec<PaintSurface>,
     pub backdrop_blurs: Vec<BackdropBlur>,
     animations: Vec<SpriteAnimation>,
+    /// The draw order each primitive operation was given, by its index in
+    /// `paint_operations`; `None` for one not drawn (yet).
+    #[cfg(any(test, feature = "test-support"))]
+    operation_orders: Vec<Option<DrawOrder>>,
 }
 
 #[expect(missing_docs)]
 impl Scene {
     pub fn clear(&mut self) {
         self.paint_operations.clear();
+        #[cfg(any(test, feature = "test-support"))]
+        self.operation_orders.clear();
         self.primitive_bounds.clear();
         self.layer_stack.clear();
         self.order_base = 0;
@@ -214,6 +220,8 @@ impl Scene {
             if let PaintOperation::Primitive(primitive) = &self.paint_operations[index] {
                 let primitive = primitive.clone();
                 self.push_primitive(primitive, order);
+                #[cfg(any(test, feature = "test-support"))]
+                self.note_order(index, order);
             }
         }
     }
@@ -247,10 +255,26 @@ impl Scene {
                     .primitive_bounds
                     .insert(clipped_bounds, kind, kind.max_shared_kind());
             self.push_primitive(primitive.clone(), order);
+            #[cfg(any(test, feature = "test-support"))]
+            self.note_order(self.paint_operations.len(), order);
         }
         self.paint_operations
             .push(PaintOperation::Primitive(primitive));
         true
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn note_order(&mut self, index: usize, order: DrawOrder) {
+        if self.operation_orders.len() <= index {
+            self.operation_orders.resize(index + 1, None);
+        }
+        self.operation_orders[index] = Some(order);
+    }
+
+    /// The draw order of the paint operation at `index`, once it is drawn.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn operation_order(&self, index: usize) -> Option<DrawOrder> {
+        self.operation_orders.get(index).copied().flatten()
     }
 
     fn push_primitive(&mut self, primitive: Primitive, order: DrawOrder) {

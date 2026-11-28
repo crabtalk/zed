@@ -1089,6 +1089,10 @@ pub(crate) struct Frame {
     pub(crate) debug_bounds: FxHashMap<String, Bounds<Pixels>>,
     #[cfg(any(test, feature = "test-support"))]
     debug_bounds_records: Vec<(String, Bounds<Pixels>)>,
+    /// Each quad an element painted, before `insert_quad` splits it for the
+    /// renderer, with the scene operations its pieces became.
+    #[cfg(any(test, feature = "test-support"))]
+    painted_quads: Vec<(Quad, Range<usize>)>,
     #[cfg(any(feature = "inspector", debug_assertions))]
     pub(crate) next_inspector_instance_ids: FxHashMap<Rc<crate::InspectorElementPath>, usize>,
     #[cfg(any(feature = "inspector", debug_assertions))]
@@ -1111,6 +1115,8 @@ pub(crate) struct PaintIndex {
     scene_index: usize,
     #[cfg(any(test, feature = "test-support"))]
     debug_bounds_index: usize,
+    #[cfg(any(test, feature = "test-support"))]
+    painted_quads_index: usize,
     mouse_listeners_index: usize,
     input_handlers_index: usize,
     cursor_styles_index: usize,
@@ -1140,6 +1146,8 @@ impl PaintIndex {
         {
             self.debug_bounds_index =
                 next.debug_bounds_index + (self.debug_bounds_index - previous.debug_bounds_index);
+            self.painted_quads_index = next.painted_quads_index
+                + (self.painted_quads_index - previous.painted_quads_index);
         }
         self.scene_index = next.scene_index + (self.scene_index - previous.scene_index);
         self.mouse_listeners_index = next.mouse_listeners_index
@@ -1184,6 +1192,8 @@ impl Frame {
             debug_bounds: FxHashMap::default(),
             #[cfg(any(test, feature = "test-support"))]
             debug_bounds_records: Vec::new(),
+            #[cfg(any(test, feature = "test-support"))]
+            painted_quads: Vec::new(),
 
             #[cfg(any(feature = "inspector", debug_assertions))]
             next_inspector_instance_ids: FxHashMap::default(),
@@ -1213,6 +1223,7 @@ impl Frame {
         {
             self.debug_bounds.clear();
             self.debug_bounds_records.clear();
+            self.painted_quads.clear();
         }
 
         #[cfg(any(feature = "inspector", debug_assertions))]
@@ -3462,13 +3473,26 @@ impl Window {
         &self.rendered_frame.scene
     }
 
-    /// Returns the quads in the most recently rendered frame's scene, so tests can assert on
-    /// painted output without rasterizing the frame. Quad bounds are in scaled pixels and are
-    /// not clipped; each quad carries the content mask it will be clipped to when drawn. Quads
-    /// whose bounds don't intersect their content mask are culled at paint time and won't appear.
+    /// Returns the quads the most recently rendered frame painted, one per [`Window::paint_quad`]
+    /// that drew anything, cached views included, so tests can assert on painted output without
+    /// rasterizing the frame. A rounded or bordered quad is one quad here, though the scene holds
+    /// it split into an interior and edge strips. Quad bounds are in scaled pixels and are not
+    /// clipped; each quad carries the content mask it will be clipped to when drawn. Quads whose
+    /// bounds don't intersect their content mask are culled at paint time and won't appear.
     #[cfg(any(test, feature = "test-support"))]
     pub fn painted_quads(&self) -> Vec<Quad> {
-        self.rendered_frame.scene.quads.clone()
+        let scene = &self.rendered_frame.scene;
+        self.rendered_frame
+            .painted_quads
+            .iter()
+            .filter_map(|(quad, pieces)| {
+                let order = pieces.clone().find_map(|index| scene.operation_order(index))?;
+                Some(Quad {
+                    order,
+                    ..*quad
+                })
+            })
+            .collect()
     }
 
     /// Returns the underlines in the most recently rendered frame's scene.
@@ -4725,6 +4749,8 @@ impl Window {
             scene_index: self.next_frame.scene.len(),
             #[cfg(any(test, feature = "test-support"))]
             debug_bounds_index: self.next_frame.debug_bounds_records.len(),
+            #[cfg(any(test, feature = "test-support"))]
+            painted_quads_index: self.next_frame.painted_quads.len(),
             mouse_listeners_index: self.next_frame.mouse_listeners.len(),
             input_handlers_index: self.next_frame.input_handlers.len(),
             cursor_styles_index: self.next_frame.cursor_styles.len(),
@@ -4769,6 +4795,23 @@ impl Window {
                 selector.clone(),
                 Bounds::new(bounds.origin + offset, bounds.size),
             );
+        }
+        // The scene below replays its operations one for one from here on.
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            let offset = offset.scale(self.scale_factor());
+            let scene_base = self.next_frame.scene.len();
+            for (quad, pieces) in &self.rendered_frame.painted_quads
+                [range.start.painted_quads_index..range.end.painted_quads_index]
+            {
+                let mut quad = *quad;
+                quad.bounds.origin += offset;
+                quad.content_mask.bounds.origin += offset;
+                let rebase = |index: usize| scene_base + (index - range.start.scene_index);
+                self.next_frame
+                    .painted_quads
+                    .push((quad, rebase(pieces.start)..rebase(pieces.end)));
+            }
         }
         self.next_frame.cursor_styles.extend(
             self.rendered_frame.cursor_styles
@@ -5668,7 +5711,17 @@ impl Window {
         if !has_background && !has_border {
             return;
         }
+        #[cfg(any(test, feature = "test-support"))]
+        let pieces_start = self.next_frame.scene.len();
+        self.split_quad(quad);
+        #[cfg(any(test, feature = "test-support"))]
+        self.next_frame
+            .painted_quads
+            .push((quad, pieces_start..self.next_frame.scene.len()));
+    }
 
+    fn split_quad(&mut self, quad: Quad) {
+        let has_background = !quad.background.is_transparent();
         let is_rectangle =
             quad.border_widths == Edges::default() && quad.corner_radii == Corners::default();
         if has_background && is_rectangle {

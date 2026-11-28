@@ -668,6 +668,8 @@ struct MacWindowState {
     presents_with_transaction: bool,
     display_link_attached: bool,
     compositor: Option<Compositor>,
+    /// Why the compositor refused the last scene, which was then not presented.
+    composition_error: Option<String>,
     request_frame_callback: Option<Box<dyn FnMut(RequestFrameOptions)>>,
     event_callback: Option<Box<dyn FnMut(PlatformInput) -> gpui::DispatchEventResult>>,
     activate_callback: Option<Box<dyn FnMut(bool)>>,
@@ -1191,6 +1193,7 @@ impl MacWindow {
                 display_link_attached: renderer.is_display_link_attached(),
                 renderer: Some(renderer),
                 compositor: None,
+                composition_error: None,
                 request_frame_callback: None,
                 event_callback: None,
                 activate_callback: None,
@@ -2271,6 +2274,10 @@ impl PlatformWindow for MacWindow {
         }
     }
 
+    fn composition_error(&self) -> Option<String> {
+        self.0.lock().composition_error.clone()
+    }
+
     fn draw(&self, scene: &gpui::Scene) {
         let mut this = self.0.lock();
         let Some(mut renderer) = this.renderer.take() else {
@@ -2289,6 +2296,7 @@ impl PlatformWindow for MacWindow {
         renderer.update_transparency(transparent);
         renderer.set_presents_with_transaction(presents_with_transaction);
         renderer.set_display_link_attached(display_link_attached);
+        let mut refused = None;
         let retired = if scene.native_views.is_empty() && scene.native_materials.is_empty() {
             if let Some(compositor) = &mut compositor {
                 compositor.clear();
@@ -2333,9 +2341,9 @@ impl PlatformWindow for MacWindow {
                 }
             }
             if let Some(compositor) = &mut compositor {
-                compositor
-                    .draw(parent, &mut renderer, scene, scale)
-                    .log_err();
+                let drawn = compositor.draw(parent, &mut renderer, scene, scale);
+                refused = drawn.as_ref().err().map(|error| format!("{error:#}"));
+                drawn.log_err();
                 std::mem::take(&mut compositor.retired)
             } else {
                 Vec::new()
@@ -2352,6 +2360,7 @@ impl PlatformWindow for MacWindow {
         let mut this = self.0.lock();
         this.renderer = Some(renderer);
         this.compositor = compositor;
+        this.composition_error = refused;
         let pending_show = this.pending_show.take();
         let native_window = this.native_window;
         drop(this);

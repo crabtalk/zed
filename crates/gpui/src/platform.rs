@@ -1376,6 +1376,10 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         NativeCapabilities::default()
     }
     fn draw(&self, scene: &Scene);
+    /// Why the last scene handed to [`Self::draw`] was refused, if it was.
+    fn composition_error(&self) -> Option<String> {
+        None
+    }
     /// How long the GPU has spent on this window's frames since it opened.
     /// `None` where the renderer cannot measure it, which is every backend but
     /// Metal.

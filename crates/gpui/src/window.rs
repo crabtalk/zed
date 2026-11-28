@@ -3437,6 +3437,24 @@ impl Window {
             .render_to_image(&self.rendered_frame.scene)
     }
 
+    /// The native materials in the most recently rendered frame, cached views'
+    /// replayed paint included, in paint order.
+    pub fn native_materials(&self) -> &[crate::native_material::NativeMaterial] {
+        &self.rendered_frame.scene.native_materials
+    }
+
+    /// The backdrop blurs in the most recently rendered frame, cached views'
+    /// replayed paint included, in paint order.
+    pub fn backdrop_blurs(&self) -> &[BackdropBlur] {
+        &self.rendered_frame.scene.backdrop_blurs
+    }
+
+    /// Why the platform refused to composite the last frame it was handed,
+    /// which it then did not present; `None` when it composited it.
+    pub fn composition_error(&self) -> Option<String> {
+        self.platform_window.composition_error()
+    }
+
     /// Borrows the most recently rendered frame's scene, so benchmarks can validate their
     /// output and report batch counts without cloning it.
     #[cfg(feature = "bench-support")]

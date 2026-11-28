@@ -1975,7 +1975,7 @@ impl Window {
                     while let Ok(request) = action_receiver.recv().await {
                         handle
                             .update(&mut async_cx, |_, window, cx| {
-                                window.handle_a11y_action(request, cx);
+                                window.perform_a11y_action(request, cx);
                             })
                             .with_context(|| {
                                 format!(
@@ -4387,7 +4387,9 @@ impl Window {
         self.a11y.sync_active_flag();
         let a11y_active_end_of_frame = self.a11y.is_active();
 
-        let should_send_a11y_update = a11y_active_start_of_frame && a11y_active_end_of_frame;
+        let should_send_a11y_update = a11y_active_start_of_frame
+            && a11y_active_end_of_frame
+            && self.a11y.platform_active();
 
         if a11y_active_start_of_frame {
             // Harvest frame metadata for the debug dump while the live window
@@ -8211,6 +8213,23 @@ impl Window {
         self.a11y.debug_tree_json()
     }
 
+    /// Build the accessibility tree each frame whether or not assistive
+    /// technology has asked for it, for a reader inside the process: a test,
+    /// an agent. The tree reaches the platform only while assistive technology
+    /// is connected. A window of an [inaccessible] application builds none.
+    ///
+    /// [inaccessible]: crate::Application::new_inaccessible
+    pub fn request_a11y_tree(&mut self, requested: bool) {
+        self.a11y.set_requested(requested);
+        self.refresh();
+    }
+
+    /// The last frame's accessibility tree: every element with an id and a
+    /// role, and the window's root. `None` before a frame built one.
+    pub fn a11y_tree(&self) -> Option<&accesskit::TreeUpdate> {
+        self.a11y.last_tree()
+    }
+
     /// Register a listener for an accessibility action on a specific node.
     /// The listener will be called when a screen reader requests the given
     /// action on the node identified by `node_id`.
@@ -8229,8 +8248,11 @@ impl Window {
             .push((action, Box::new(listener)));
     }
 
-    #[cfg(not(target_family = "wasm"))]
-    pub(crate) fn handle_a11y_action(&mut self, request: accesskit::ActionRequest, cx: &mut App) {
+    /// Run an accessibility action the way assistive technology's request
+    /// would: the node's own listeners first, then gpui's built-in handling
+    /// (a click at the node's center, focus). Nodes are those of the last
+    /// frame's tree.
+    pub fn perform_a11y_action(&mut self, request: accesskit::ActionRequest, cx: &mut App) {
         // Take listeners out temporarily so the closures can borrow Window
         // mutably, then restore them afterward.
         if let Some(mut listeners) = self.a11y.action_listeners.remove(&request.target_node) {

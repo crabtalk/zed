@@ -9,6 +9,7 @@
 //! The window is backed by a UIWindow containing a UIViewController
 //! whose view hosts a CAMetalLayer.
 
+use super::compositor::Compositor;
 use super::events::*;
 use super::text_input::TextInputView;
 use super::{CallbackSlot, IosDisplay, platform::IosPlatformState};
@@ -290,6 +291,10 @@ pub(crate) struct IosWindowState {
     /// Current modifiers
     modifiers: Cell<Modifiers>,
     renderer: Mutex<MetalRenderer>,
+    /// Hosts the scene's native materials, while it has any.
+    compositor: RefCell<Option<Compositor>>,
+    /// Why the platform refused the last frame's native materials.
+    composition_error: RefCell<Option<String>>,
 }
 
 impl IosWindow {
@@ -448,6 +453,8 @@ impl IosWindow {
             mouse_position: Cell::new(Point::default()),
             modifiers: Cell::new(Modifiers::default()),
             renderer: Mutex::new(renderer),
+            compositor: RefCell::default(),
+            composition_error: RefCell::default(),
         };
 
         Ok(Self {
@@ -1005,7 +1012,45 @@ impl PlatformWindow for IosWindow {
     }
 
     fn draw(&self, scene: &Scene) {
-        self.renderer.lock().draw(scene);
+        let mut renderer = self.renderer.lock();
+        let mut compositor = self.compositor.borrow_mut();
+        if scene.native_materials.is_empty() {
+            if let Some(compositor) = compositor.as_mut() {
+                compositor.clear();
+            }
+            renderer.draw(scene);
+            self.composition_error.borrow_mut().take();
+            return;
+        }
+        let Some(mtm) = main_thread_marker() else {
+            return;
+        };
+        let compositor = compositor.get_or_insert_with(|| {
+            let state = Rc::downgrade(&self.state);
+            let changed: Rc<dyn Fn()> = Rc::new(move || {
+                if let Some(state) = state.upgrade() {
+                    state.force_next_frame.set(true);
+                }
+            });
+            Compositor::new(&self.view, changed, mtm)
+        });
+        let drawn = compositor.draw(&self.view, &mut renderer, scene, self.scale_factor.get());
+        *self.composition_error.borrow_mut() =
+            drawn.as_ref().err().map(|error| format!("{error:#}"));
+        if let Err(error) = drawn {
+            log::error!("{error:#}");
+        }
+    }
+
+    fn native_surfaces(&self) -> gpui::native_view::NativeCapabilities {
+        gpui::native_view::NativeCapabilities {
+            views: false,
+            materials: true,
+        }
+    }
+
+    fn composition_error(&self) -> Option<String> {
+        self.composition_error.borrow().clone()
     }
 
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {

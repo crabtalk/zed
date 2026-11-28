@@ -6,7 +6,7 @@ use objc2::{
 };
 use objc2_app_kit::{NSAppearanceCustomization, NSView};
 use objc2_core_foundation::{CFRetained, CGPoint};
-use objc2_core_graphics::{CGMutablePath, CGPath};
+use objc2_core_graphics::CGPath;
 use objc2_foundation::{NSObjectProtocol, NSPoint, NSRect};
 use objc2_quartz_core::CAShapeLayer;
 use std::{cell::RefCell, ptr, rc::Rc};
@@ -109,57 +109,7 @@ impl CompositionView {
         origin: gpui::Point<Pixels>,
         scale: f32,
     ) -> Result<()> {
-        let logical = mask.bounds.map(|value| gpui::px(value.0 / scale));
-        let path = CGMutablePath::new();
-        let left = f64::from(logical.left() - origin.x);
-        let top = f64::from(logical.top() - origin.y);
-        let right = f64::from(logical.right() - origin.x);
-        let bottom = f64::from(logical.bottom() - origin.y);
-        let limit = ((right - left).min(bottom - top) * 0.5).max(0.);
-        let corners = mask
-            .corner_radii
-            .map(|radius| (f64::from(*radius) / scale as f64).clamp(0., limit));
-        // SAFETY: path is live and all transforms are null (identity).
-        unsafe {
-            CGMutablePath::move_to_point(Some(&path), ptr::null(), left + corners.top_left, top);
-            CGMutablePath::add_arc_to_point(
-                Some(&path),
-                ptr::null(),
-                right,
-                top,
-                right,
-                bottom,
-                corners.top_right,
-            );
-            CGMutablePath::add_arc_to_point(
-                Some(&path),
-                ptr::null(),
-                right,
-                bottom,
-                left,
-                bottom,
-                corners.bottom_right,
-            );
-            CGMutablePath::add_arc_to_point(
-                Some(&path),
-                ptr::null(),
-                left,
-                bottom,
-                left,
-                top,
-                corners.bottom_left,
-            );
-            CGMutablePath::add_arc_to_point(
-                Some(&path),
-                ptr::null(),
-                left,
-                top,
-                right,
-                top,
-                corners.top_left,
-            );
-        }
-        CGMutablePath::close_subpath(Some(&path));
+        let path = gpui_apple::clip_path::rounded(mask, origin, scale);
         let shape = CAShapeLayer::new();
         shape.setPath(Some(&path));
         if let Some(layer) = self.layer() {

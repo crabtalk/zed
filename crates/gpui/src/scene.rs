@@ -263,6 +263,24 @@ impl Scene {
         true
     }
 
+    /// Why a platform cannot composite this scene's native materials: an id
+    /// that appears twice, or a scope left open.
+    pub fn check_native_materials(&self) -> anyhow::Result<()> {
+        for (index, material) in self.native_materials.iter().enumerate() {
+            anyhow::ensure!(
+                !self.native_materials[..index]
+                    .iter()
+                    .any(|other| other.id == material.id),
+                "a native material id cannot appear twice in one scene"
+            );
+            anyhow::ensure!(
+                material.order < material.end_order,
+                "unclosed native material scope"
+            );
+        }
+        Ok(())
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     fn note_order(&mut self, index: usize, order: DrawOrder) {
         if self.operation_orders.len() <= index {

@@ -133,18 +133,7 @@ impl Compositor {
             );
             handles.push(handle.ns_view);
         }
-        for (index, source) in scene.native_materials.iter().enumerate() {
-            ensure!(
-                !scene.native_materials[..index]
-                    .iter()
-                    .any(|other| other.id == source.id),
-                "a native material id cannot appear twice in one scene"
-            );
-            ensure!(
-                source.order < source.end_order,
-                "unclosed native material scope"
-            );
-        }
+        scene.check_native_materials()?;
         let mtm =
             MainThreadMarker::new().context("native composition must run on the main thread")?;
         let base = renderer

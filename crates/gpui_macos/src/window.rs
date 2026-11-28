@@ -4325,7 +4325,7 @@ extern "C" fn blurred_view_update_layer(this: &AnyObject, _: Sel) {
             // blur in normal compositing, but keeps the snapshot reading as a
             // solid dark surface (how stock vibrancy materials degrade).
             let black: *mut AnyObject = msg_send![class!(NSColor), blackColor];
-            let black_cg: *mut AnyObject = msg_send![black, CGColor];
+            let black_cg: *const CGColor = msg_send![black, CGColor];
             let _: () = msg_send![layer, setBackgroundColor: black_cg];
         }
     }

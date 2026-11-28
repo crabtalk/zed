@@ -1472,6 +1472,12 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         WindowInsets::default()
     }
 
+    /// Whether the window's width is compact or regular, as the platform
+    /// classes it. [`SizeClass::Regular`] on platforms that do not.
+    fn horizontal_size_class(&self) -> SizeClass {
+        SizeClass::Regular
+    }
+
     /// Registers a callback invoked whenever [`Self::insets`] change.
     ///
     /// Contract: fires continuously during animated transitions (Android
@@ -2981,6 +2987,18 @@ pub enum WindowKind {
     /// A window that appears on top of its parent window and blocks interaction with it
     /// until the modal window is closed
     Dialog,
+}
+
+/// How much room a window's width gives its content, as the platform classes
+/// it: UIKit's `UIUserInterfaceSizeClass`. An iPhone in portrait is compact,
+/// an iPad full screen is regular.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub enum SizeClass {
+    /// Room for one column of content.
+    Compact,
+    /// Room for side-by-side columns.
+    #[default]
+    Regular,
 }
 
 /// The appearance of the window, as defined by the operating system.

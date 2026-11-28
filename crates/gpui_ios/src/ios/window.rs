@@ -17,9 +17,10 @@ use gpui::{
     AnyWindowHandle, BackGestureEvent, BackGesturePhase, Bounds, Capslock, Corners, DevicePixels,
     DispatchEventResult, DisplayId, Edges, GpuSpecs, Modifiers, Pixels, PlatformAtlas,
     PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton,
-    PromptLevel, RequestFrameOptions, Scene, Size, TextInputConfiguration, TextInputStateChange,
-    TouchEvent, TouchId, TouchPhase, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
-    WindowControlArea, WindowInsets, WindowParams, WindowVisibility, px, size,
+    PromptLevel, RequestFrameOptions, Scene, Size, SizeClass, TextInputConfiguration,
+    TextInputStateChange, TouchEvent, TouchId, TouchPhase, WindowAppearance,
+    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowInsets, WindowParams,
+    WindowVisibility, px, size,
 };
 use gpui_apple::{
     main_thread_marker,
@@ -43,8 +44,8 @@ use objc2_ui_kit::{
     UICornerConfiguration, UICornerRadius, UIEvent, UIGestureRecognizer,
     UIGestureRecognizerDelegate, UIPanGestureRecognizer, UIRectCorner, UIRectEdge, UIScreen,
     UIScreenEdgePanGestureRecognizer, UIScrollTypeMask, UITouch, UITraitCollection,
-    UITraitEnvironment, UIUserInterfaceLayoutDirection, UIUserInterfaceStyle, UIView,
-    UIViewAutoresizing, UIViewController, UIWindow, UIWindowScene,
+    UITraitEnvironment, UIUserInterfaceLayoutDirection, UIUserInterfaceSizeClass,
+    UIUserInterfaceStyle, UIView, UIViewAutoresizing, UIViewController, UIWindow, UIWindowScene,
 };
 use parking_lot::Mutex;
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, UiKitDisplayHandle, UiKitWindowHandle};
@@ -168,6 +169,12 @@ define_class!(
                 {
                     self.ivars()
                         .with_window(IosWindowState::notify_appearance_changed);
+                }
+                if previous.map(|previous| previous.horizontalSizeClass())
+                    != Some(self.traitCollection().horizontalSizeClass())
+                {
+                    self.ivars()
+                        .with_window(|window| window.force_next_frame.set(true));
                 }
             }
         }
@@ -1084,6 +1091,14 @@ impl PlatformWindow for IosWindow {
 
     fn insets(&self) -> WindowInsets {
         self.current_insets()
+    }
+
+    fn horizontal_size_class(&self) -> SizeClass {
+        // SAFETY: the view's trait collection is read on the main thread.
+        match unsafe { self.view.traitCollection().horizontalSizeClass() } {
+            UIUserInterfaceSizeClass::Compact => SizeClass::Compact,
+            _ => SizeClass::Regular,
+        }
     }
 
     fn on_insets_changed(&self, callback: Box<dyn FnMut(WindowInsets)>) {

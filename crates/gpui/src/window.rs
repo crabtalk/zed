@@ -3439,6 +3439,12 @@ impl Window {
         self.platform_window.insets()
     }
 
+    /// Whether this window's width is compact or regular, as the platform
+    /// classes it; always [`crate::SizeClass::Regular`] where it does not.
+    pub fn horizontal_size_class(&self) -> crate::SizeClass {
+        self.platform_window.horizontal_size_class()
+    }
+
     /// Renders the current frame's scene to a texture and returns the pixel data as an RGBA image.
     /// This does not present the frame to screen - useful for visual testing where we want
     /// to capture what would be rendered without displaying it or requiring the window to be visible.
@@ -3486,11 +3492,10 @@ impl Window {
             .painted_quads
             .iter()
             .filter_map(|(quad, pieces)| {
-                let order = pieces.clone().find_map(|index| scene.operation_order(index))?;
-                Some(Quad {
-                    order,
-                    ..*quad
-                })
+                let order = pieces
+                    .clone()
+                    .find_map(|index| scene.operation_order(index))?;
+                Some(Quad { order, ..*quad })
             })
             .collect()
     }
@@ -4411,9 +4416,8 @@ impl Window {
         self.a11y.sync_active_flag();
         let a11y_active_end_of_frame = self.a11y.is_active();
 
-        let should_send_a11y_update = a11y_active_start_of_frame
-            && a11y_active_end_of_frame
-            && self.a11y.platform_active();
+        let should_send_a11y_update =
+            a11y_active_start_of_frame && a11y_active_end_of_frame && self.a11y.platform_active();
 
         if a11y_active_start_of_frame {
             // Harvest frame metadata for the debug dump while the live window

@@ -91,11 +91,14 @@ define_class!(
     impl ViewController {
         #[unsafe(method(preferredStatusBarStyle))]
         fn preferred_status_bar_style(&self) -> UIStatusBarStyle {
-            let style = STATUS_BAR_STYLE.load(std::sync::atomic::Ordering::Relaxed);
-            if style == 1 {
-                UIStatusBarStyle::LightContent
-            } else {
-                UIStatusBarStyle::DarkContent
+            match STATUS_BAR_STYLE.load(std::sync::atomic::Ordering::Relaxed) {
+                1 => UIStatusBarStyle::LightContent,
+                2 => UIStatusBarStyle::DarkContent,
+                // SAFETY: UIKit asks for the style on the main thread.
+                _ => match unsafe { self.traitCollection().userInterfaceStyle() } {
+                    UIUserInterfaceStyle::Dark => UIStatusBarStyle::LightContent,
+                    _ => UIStatusBarStyle::DarkContent,
+                },
             }
         }
 
@@ -124,8 +127,9 @@ pub fn set_status_bar_style(style: crate::StatusBarContentStyle) {
     use crate::StatusBarContentStyle;
 
     let value = match style {
+        StatusBarContentStyle::Automatic => 0,
         StatusBarContentStyle::Light => 1,
-        StatusBarContentStyle::Dark => 0,
+        StatusBarContentStyle::Dark => 2,
     };
     STATUS_BAR_STYLE.store(value, std::sync::atomic::Ordering::Relaxed);
 
@@ -325,6 +329,8 @@ impl IosWindow {
             let window = UIWindow::initWithFrame(UIWindow::alloc(main_thread), bounds);
             (window, bounds, screen.scale())
         };
+
+        window.setOverrideUserInterfaceStyle(platform.interface_style());
 
         let metal_frame = CGRect::new(CGPoint::ZERO, screen_bounds_cg.size);
         let view = MetalView::new(metal_frame, main_thread);
@@ -704,7 +710,14 @@ impl IosWindowState {
             .with(|callback| callback(self.current_insets()));
     }
 
+    /// Holds the window to `style`; `Unspecified` follows the system.
+    pub(super) fn set_interface_style(&self, style: UIUserInterfaceStyle) {
+        self.window.setOverrideUserInterfaceStyle(style);
+        self.view_controller.setNeedsStatusBarAppearanceUpdate();
+    }
+
     fn notify_appearance_changed(&self) {
+        self.view_controller.setNeedsStatusBarAppearanceUpdate();
         self.appearance_changed_callback.with(|callback| callback());
     }
 
